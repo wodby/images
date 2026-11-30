@@ -290,13 +290,55 @@ _publishing_enabled() {
   [[ "${IMAGES_UPDATE_PUSH:-0}" == "1" ]]
 }
 
+# Print the branch a push sends when it sends only commits to one branch:
+# "origin" for the current branch, or "origin HEAD:refs/heads/<branch>". Pushes
+# with options or tags are left out: a rebase would leave a tag on a commit the
+# branch no longer contains.
+_git_push_branch() {
+  local upstream
+
+  if [[ "$#" == 1 && "$1" == origin ]]; then
+    upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) || return 1
+    [[ "${upstream}" == origin/* ]] || return 1
+    echo "${upstream#origin/}"
+  elif [[ "$#" == 2 && "$1" == origin && "$2" == HEAD:refs/heads/* ]]; then
+    echo "${2#HEAD:refs/heads/}"
+  else
+    return 1
+  fi
+}
+
+# Push attempts for a branch push that keeps meeting new remote commits.
+_GIT_PUSH_ATTEMPTS=3
+
+# Push, unless publishing is disabled. Two jobs in one run can update the same
+# repository, so a branch can move between this job's clone and its push. When
+# that rejects a branch-only push, replay the local commits on top of the new
+# remote commits and push again. A failure without new remote commits, a rebase
+# conflict, or a push that also sends tags still fails.
 _git_push() {
+  local attempt branch
+
   if ! _publishing_enabled; then
     echo "Publishing is disabled for this validation run"
     return 0
   fi
 
-  git push "$@"
+  for (( attempt = 1; ; attempt++ )); do
+    git push "$@" && return 0
+    if (( attempt >= _GIT_PUSH_ATTEMPTS )) || ! branch=$(_git_push_branch "$@"); then
+      return 1
+    fi
+    git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}" || return 1
+    if git merge-base --is-ancestor "origin/${branch}" HEAD; then
+      return 1
+    fi
+    echo >&2 "origin/${branch} has new commits; rebasing onto them and pushing again"
+    if ! git rebase "origin/${branch}"; then
+      git rebase --abort 2>/dev/null || true
+      return 1
+    fi
+  done
 }
 
 _latest_release_tag() {
