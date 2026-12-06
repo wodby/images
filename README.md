@@ -144,7 +144,7 @@ is released on its own. Images without the pin are not affected.
 
 | Image             | Upstream (base image) | Versions                               |
 |-------------------|-----------------------|----------------------------------------|
-| [wodby/alpine]    | [alpine]              | `3.24`, `3.23`, `3.22`, `3.21` |
+| [wodby/alpine]    | [alpine]              | `3.25`, `3.24`, `3.23`, `3.22` |
 | [wodby/apache]    | [_/httpd]             | `2.4`                                  |
 | [wodby/memcached] | [_/memcached]         | `1`                                    |
 | [wodby/mysql]     | [_/mysql]             | `8.0`                                  |
