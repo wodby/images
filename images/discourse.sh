@@ -4,17 +4,18 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../update.sh"
 
 # wodby/discourse publishes one image per Discourse release line: the monthly release and the
-# extended support release (ESR). Its build workflow records them as DISCOURSE_RELEASE: '2026.10.0'
-# and DISCOURSE_ESR: '2026.7.4'. Each line builds on a dated discourse/base web-only image, the main
-# image (2.0.20261028-0019-web-only) for the monthly release and the stable one
-# (2.0.20261028-0019-web-only-stable) for the ESR; the Makefile maps a line to its base tag as
-# DISCOURSE_BASE_TAG_2026.10, and base-images.mk pins the tags' digests.
+# extended support release (ESR). Its build workflow records them as DISCOURSE_RELEASE: '2026.11.0'
+# and DISCOURSE_ESR: '2026.7.7'. Each line builds on a dated discourse/base web-only image, the main
+# image (2.0.20261208-0135-web-only) for the monthly release and the stable one
+# (2.0.20261208-0135-web-only-stable) for the ESR; the Makefile maps a line to its base tag as
+# DISCOURSE_BASE_TAG_2026.11, and base-images.mk pins the tags' digests.
 #
-# The updater moves each line to its newest patch release and newest base image. A new release line
-# needs a new image line, base tag mapping and service option, so it is only reported.
+# The updater advances DISCOURSE_RELEASE automatically across monthly release lines as well as
+# patch releases and base images. DISCOURSE_ESR stays on its pinned ESR line (patches and base
+# images only), because ESR transitions are managed explicitly alongside overlapping ESR options.
 
-# Prints the newest patch release of a Discourse line, such as 2026.10.1 for 2026.10. Pre-release
-# tags such as v2026.10.0-latest are skipped.
+# Prints the newest patch release of a Discourse line, such as 2026.11.1 for 2026.11. Pre-release
+# tags such as v2026.11.0-latest are skipped.
 _discourse_latest_patch() {
   git ls-remote --tags https://github.com/discourse/discourse.git "refs/tags/v${1}.*" \
     | sed -nE "s#^.*refs/tags/v(${1//./\\.}\.[0-9]+)\$#\1#p" | sort -V | tail -n1
@@ -39,9 +40,9 @@ _discourse_digest() {
 _update_discourse() {
   local key_list="${1}"
   local -a keys changes=() version_changes=()
-  local key current line latest base_current base_suffix base_latest newest_line pins="" notes
+  local key current old_line target_line latest base_current base_suffix base_latest newest_line pins="" notes
   local commit_message makefile_ver
-  declare -A version base
+  declare -A version base prev_line next_line
 
   IFS=' ' read -r -a keys <<<"${key_list}"
   makefile_ver=$(sed -nE 's/^DISCOURSE_VER \?= *([0-9.]+) *$/\1/p' Makefile)
@@ -52,11 +53,24 @@ _update_discourse() {
       echo >&2 "Expected ${key} in the build workflow"
       return 1
     }
-    line="${current%.*}"
+    old_line="${current%.*}"
+    target_line="${old_line}"
 
-    latest=$(_discourse_latest_patch "${line}") || return 1
-    [[ "${latest}" =~ ^${line//./\\.}\.[0-9]+$ ]] || {
-      echo >&2 "Unexpected Discourse ${line} release: ${latest}"
+    # The monthly release channel rolls forward automatically across monthly lines.
+    if [[ "${key}" == "DISCOURSE_RELEASE" ]]; then
+      newest_line=$(_discourse_newest_line) || return 1
+      [[ "${newest_line}" =~ ^[0-9]{4}\.[0-9]+$ ]] || {
+        echo >&2 "Unexpected newest Discourse line: ${newest_line}"
+        return 1
+      }
+      if [[ "$(printf '%s\n%s\n' "${old_line}" "${newest_line}" | sort -V | tail -n1)" != "${old_line}" ]]; then
+        target_line="${newest_line}"
+      fi
+    fi
+
+    latest=$(_discourse_latest_patch "${target_line}") || return 1
+    [[ "${latest}" =~ ^${target_line//./\\.}\.[0-9]+$ ]] || {
+      echo >&2 "Unexpected Discourse ${target_line} release: ${latest}"
       return 1
     }
     # Never move a line backwards.
@@ -65,11 +79,14 @@ _update_discourse() {
       version_changes+=("${current} -> ${latest}")
     else
       version[${key}]="${current}"
+      target_line="${old_line}"
     fi
+    prev_line[${key}]="${old_line}"
+    next_line[${key}]="${target_line}"
 
-    base_current=$(sed -nE "s/^DISCOURSE_BASE_TAG_${line//./\\.} := *(.+)$/\1/p" Makefile)
+    base_current=$(sed -nE "s/^DISCOURSE_BASE_TAG_${old_line//./\\.} := *(.+)$/\1/p" Makefile)
     [[ "${base_current}" =~ ^2\.0\.[0-9]{8}-[0-9]{4}-(web-only(-stable)?)$ ]] || {
-      echo >&2 "Expected a dated discourse/base tag for Discourse ${line} in the Makefile"
+      echo >&2 "Expected a dated discourse/base tag for Discourse ${old_line} in the Makefile"
       return 1
     }
     base_suffix="${BASH_REMATCH[1]}"
@@ -79,10 +96,10 @@ _update_discourse() {
       return 1
     }
     if [[ "${base_latest}" > "${base_current}" ]]; then
-      base[${line}]="${base_latest}"
+      base[${key}]="${base_latest}"
       changes+=("discourse/base ${base_current} -> ${base_latest}")
     else
-      base[${line}]="${base_current}"
+      base[${key}]="${base_current}"
     fi
   done
 
@@ -98,32 +115,25 @@ _update_discourse() {
     pins+="BASE_IMAGE_DIGEST_${tag} := ${digest}"$'\n'
   done
 
-  # A newer monthly line is a manual change, so it is only reported.
-  if [[ -n "${version[DISCOURSE_RELEASE]:-}" ]]; then
-    line="${version[DISCOURSE_RELEASE]%.*}"
-    newest_line=$(_discourse_newest_line) || newest_line=""
-    if [[ -n "${newest_line}" && "${newest_line}" != "${line}" \
-        && "$(printf '%s\n%s\n' "${line}" "${newest_line}" | sort -V | tail -n1)" == "${newest_line}" ]]; then
-      _report_event manual_review "$(_current_repo_slug)" \
-        "Discourse ${newest_line} is released; add an image line, base tag and service option for it"
-    fi
-  fi
-
   if [[ "${#version_changes[@]}" -eq 0 && "${pins}" == "$(grep '^BASE_IMAGE_DIGEST_' base-images.mk)"$'\n' ]]; then
     echo "Discourse ${key_list} images are up to date"
     return 0
   fi
 
   for key in "${keys[@]}"; do
-    line="${version[${key}]%.*}"
+    old_line="${prev_line[${key}]}"
+    target_line="${next_line[${key}]}"
     sed -i -E "s/^(  ${key}: ).*/\1'${version[${key}]}'/" .github/workflows/workflow.yml
-    if [[ "${makefile_ver%.*}" == "${line}" ]]; then
+    if [[ "${makefile_ver%.*}" == "${old_line}" ]]; then
       sed -i -E "s/^(DISCOURSE_VER \?= ).*/\1${version[${key}]}/" Makefile
     fi
-    sed -i -E "s/^(DISCOURSE_BASE_TAG_${line//./\\.} := ).*/\1${base[${line}]}/" Makefile
+    sed -i -E "s/^DISCOURSE_BASE_TAG_${old_line//./\\.} := .*/DISCOURSE_BASE_TAG_${target_line} := ${base[${key}]}/" Makefile
+    if [[ "${key}" == "DISCOURSE_RELEASE" && "${old_line}" != "${target_line}" && -f README.md ]]; then
+      sed -i -E "/\(monthly\)/s/${old_line//./\\.}/${target_line}/g" README.md
+    fi
   done
   # Replace the pin block in place, keeping the file's other content and order.
-  awk -v pins="${pins%$'\n'}" '/^BASE_IMAGE_DIGEST_/ { if (!done) { print pins; done = 1 } next } { print }' \
+  PINS="${pins%$'\n'}" awk '/^BASE_IMAGE_DIGEST_/ { if (!done) { print ENVIRON["PINS"]; done = 1 } next } { print }' \
     base-images.mk > base-images.mk.new && mv base-images.mk.new base-images.mk
 
   if [[ "${#version_changes[@]}" -gt 0 ]]; then

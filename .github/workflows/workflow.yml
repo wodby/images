@@ -47,6 +47,7 @@ jobs:
           ./tests/test_redmine_updater.sh
           ./tests/test_senaite_updater.sh
           ./tests/test_discourse_updater.sh
+          ./tests/test_openclaw_updater.sh
           ./tests/test_netbird_updater.sh
   tooling:
     runs-on: ubuntu-latest

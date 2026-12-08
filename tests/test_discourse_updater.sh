@@ -56,9 +56,16 @@ EOF
     echo
     echo 'BASE_IMAGE = $(BASE_IMAGE_REPOSITORY):$(BASE_IMAGE_TAG)'
   } > base-images.mk
+  cat > README.md <<'EOF'
+| Discourse line         | Tags                         | Base image                           |
+|------------------------|------------------------------|--------------------------------------|
+| 2026.10 (monthly)      | `2026.10`, `latest`          | `discourse/base` web-only            |
+| 2026.7 (ESR)           | `2026.7`                     | `discourse/base` web-only, stable    |
+EOF
   cp base-images.mk base-images.expected
   cp .github/workflows/workflow.yml workflow.expected
   cp Makefile Makefile.expected
+  cp README.md README.expected
   : > events
   : > reports
   rm -f release-notes
@@ -122,12 +129,28 @@ patch_2026_7=2026.7.3 base_web_only=2.0.20261001-0001-web-only
 run
 unchanged
 
-# A newer monthly line is reported, not applied.
+# A newer monthly line advances DISCOURSE_RELEASE, Makefile base mapping, and README automatically while ESR stays on 2026.7.
 reset_fixture
 newest_line_fixture=2026.11
+patch_2026_11=2026.11.0
+run
+grep -qx "  DISCOURSE_RELEASE: '2026.11.0'" .github/workflows/workflow.yml
+grep -qx "  DISCOURSE_ESR: '2026.7.4'" .github/workflows/workflow.yml
+grep -qxF 'DISCOURSE_VER ?= 2026.11.0' Makefile
+grep -qxF "DISCOURSE_BASE_TAG_2026.11 := $main_tag" Makefile
+grep -qxF "DISCOURSE_BASE_TAG_2026.7 := $stable_tag" Makefile
+grep -qF '| 2026.11 (monthly)' README.md
+grep -qF '`2026.11`, `latest`' README.md
+grep -qF '| 2026.7 (ESR)' README.md
+[[ $(cat release-notes) == 'Discourse updates: 2026.10.0 -> 2026.11.0' ]]
+[[ $(cat events) == $'commit Update Discourse to 2026.11.0\npush\nrelease' ]]
+[[ ! -s reports ]]
+
+# Older newest_line never rolls DISCOURSE_RELEASE backwards.
+reset_fixture
+newest_line_fixture=2026.9
 run
 unchanged
-[[ $(cat reports) == 'report manual_review Discourse 2026.11 is released; add an image line, base tag and service option for it' ]]
 
 # Refusals leave every file as it was.
 refuse() {

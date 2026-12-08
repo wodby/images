@@ -159,7 +159,7 @@ is released on its own. Images without the pin are not affected.
 | [wodby/odoo]      | [_/odoo]              | `20.0`, `19.0`, `18.0`                 |
 | [wodby/redmine]   | [_/redmine]           | `7.0`, `6.1`                           |
 | [wodby/senaite]   | [_/ubuntu]            | `22.04`                                |
-| [wodby/discourse] | [discourse/base]      | `2026.10`, `2026.7`                    |
+| [wodby/discourse] | [discourse/base]      | `release` (monthly), `2026.7` (ESR)    |
 | [wodby/valkey]    | [valkey/valkey]       | `9.2`, `9.1`, `9.0`, `8.1`, `8.0`, `7.2` |
 | [wodby/redis]     | [redis]               | `8.12`, `8.10`, `8.8`, `8.6`, `8.4`, `8.2`, `7.4` |
 | [wodby/ruby]      | [ruby]                | `4.0`, `3.4`, `3.3`                    |
@@ -267,7 +267,7 @@ preserved. Parent lookup failures leave the checkout unchanged.
 | [wodby/xhprof]        | [longxinH/xhprof]       | `2`                                      |
 | [wodby/solr]          | [apache/solr]           | `10`, `9`                                |
 | [wodby/zookeeper]     | [apache/zookeeper]      | `3.9`                                    |
-| [wodby/openclaw]      | [openclaw/openclaw]     | `2026`                                   |
+| [wodby/openclaw]      | [openclaw/openclaw]     | rolling (`latest` CalVer)                |
 | [wodby/t3code]        | [pingdotgg/t3code]      | `0`                                      |
 | [wodby/rustdesk]      | [rustdesk/rustdesk-server] | `1`                                   |
 | [wodby/frp]           | [fatedier/frp]          | `0.72`                                   |
