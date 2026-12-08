@@ -161,7 +161,7 @@ is released on its own. Images without the pin are not affected.
 | [wodby/senaite]   | [_/ubuntu]            | `22.04`                                |
 | [wodby/discourse] | [discourse/base]      | `2026.10`, `2026.7`                    |
 | [wodby/valkey]    | [valkey/valkey]       | `9.1`, `9.0`, `8.1`, `8.0`, `7.2`      |
-| [wodby/redis]     | [redis]               | `8.6`, `8.4`, `8.2`, `7.4`             |
+| [wodby/redis]     | [redis]               | `8.12`, `8.10`, `8.8`, `8.6`, `8.4`, `8.2`, `7.4` |
 | [wodby/ruby]      | [ruby]                | `4.0`, `3.4`, `3.3`                    |
 | [wodby/rabbitmq]  | [rabbitmq]            | `4.3`, `4.2`                           |
 
