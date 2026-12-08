@@ -190,7 +190,7 @@ a GitHub Release with the same version. Failed builds can retry the existing tag
 | [wodby/drupal-php]    | [wodby/php]           | `8.5`, `8.4`, `8.3`, `8.2` |
 | [wodby/drupal]        | [wodby/drupal-php]    | `8.5`, `8.4`, `8.3`, `8.2` |
 | [wodby/drupal-cms]    | [wodby/drupal-php]    | `8.4`                      |
-| [wodby/matomo]        | [wodby/php]           | `8.2`, `8.4-apache`        |
+| [wodby/matomo]        | [wodby/php]           | `8.4`, `8.2`, `8.4-apache` |
 | [wodby/matomo-php]    | [wodby/php]           | `8.4-apache`               |
 | [wodby/mautic]        | [wodby/php]           | `8.4-apache`               |
 | [wodby/mautic-php]    | [wodby/php]           | `8.4-apache`               |
@@ -256,7 +256,7 @@ preserved. Parent lookup failures leave the checkout unchanged.
 | [wodby/drupal]        | [drupal]                | `11`, `10`                               |
 | [wodby/drupal-cms]    | [drupal-cms]            | `2`                                      |
 | [wodby/mariadb]       | [mariadb]               | `12.3`, `11.8`, `11.4`, `10.11`          |
-| [wodby/matomo]        | [matomo-org/matomo]     | `5`                                      |
+| [wodby/matomo]        | [matomo-org/matomo]     | `6`, `5`                                 |
 | [wodby/mautic]        | [mautic/mautic]         | `7`                                      |
 | [wodby/moodle]        | [moodle/moodle]         | `5.3`                                    |
 | [wodby/nginx]         | [nginx]                 | `1.31`, `1.30`                           |
