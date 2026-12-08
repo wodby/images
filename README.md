@@ -147,12 +147,12 @@ is released on its own. Images without the pin are not affected.
 | [wodby/alpine]    | [alpine]              | `3.25`, `3.24`, `3.23`, `3.22` |
 | [wodby/apache]    | [_/httpd]             | `2.4`                                  |
 | [wodby/memcached] | [_/memcached]         | `1`                                    |
-| [wodby/mysql]     | [_/mysql]             | `8.0`                                  |
+| [wodby/mysql]     | [_/mysql]             | `9.7`, `8.4`                           |
 | [wodby/node]      | [node]                | `26`, `24`, `22`                       |
-| [wodby/php]       | [_/php]               | `8.5`, `8.4`, `8.3`, `8.2`             |
-| [wodby/postgres]  | [_/postgres]          | `18`, `17`, `16`, `15`, `14`           |
+| [wodby/php]       | [_/php]               | `8.6`, `8.5`, `8.4`, `8.3`, `8.2`      |
+| [wodby/postgres]  | [_/postgres]          | `19`, `18`, `17`, `16`, `15`, `14`     |
 | [wodby/supabase-postgres] | [supabase/postgres] | `17` |
-| [wodby/python]    | [python]              | `3.14`, `3.13`, `3.12`, `3.11`         |
+| [wodby/python]    | [python]              | `3.15`, `3.14`, `3.13`, `3.12`, `3.11` |
 | [wodby/go]        | [_/golang]            | `1.27`, `1.26`                         |
 | [wodby/rust]      | [_/rust]              | `1`                                    |
 | [wodby/dotnet]    | [dotnet/aspnet]       | `10.0`                                 |
@@ -163,7 +163,7 @@ is released on its own. Images without the pin are not affected.
 | [wodby/valkey]    | [valkey/valkey]       | `9.2`, `9.1`, `9.0`, `8.1`, `8.0`, `7.2` |
 | [wodby/redis]     | [redis]               | `8.12`, `8.10`, `8.8`, `8.6`, `8.4`, `8.2`, `7.4` |
 | [wodby/ruby]      | [ruby]                | `4.0`, `3.4`, `3.3`                    |
-| [wodby/rabbitmq]  | [rabbitmq]            | `4.3`, `4.2`                           |
+| [wodby/rabbitmq]  | [rabbitmq]            | `4.4`, `4.3`, `4.2`                    |
 
 Supabase PostgreSQL is monitored for newer bundles within its pinned major version and for changes to the pinned tag digest. Updates produce manual-review report events; they do not automatically change the image or create releases because initialization SQL and backup compatibility must be validated together.
 

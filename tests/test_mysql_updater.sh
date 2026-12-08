@@ -40,7 +40,7 @@ export TRACE="${test_root}/trace"
   ./mysql.sh
 )
 
-expected=$'clone:wodby/mysql\nversions:8.4:mysql:mysql\ndigests:8.4:mysql:2'
+expected=$'clone:wodby/mysql\nversions:9.7 8.4:mysql:mysql\ndigests:9.7 8.4:mysql:2'
 actual="$(cat "${TRACE}")"
 [[ "${actual}" == "${expected}" ]] || fail "unexpected updater calls: ${actual}"
 
