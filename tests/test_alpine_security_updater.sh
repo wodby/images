@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Failed pushes are retried; skip the pause between attempts.
+export IMAGES_GIT_PUSH_RETRY_DELAY=0
 . "$root/update.sh"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

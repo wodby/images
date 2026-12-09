@@ -308,14 +308,20 @@ _git_push_branch() {
   fi
 }
 
-# Push attempts for a branch push that keeps meeting new remote commits.
+# Push attempts, shared by rebased retries and retries of the same refs.
 _GIT_PUSH_ATTEMPTS=3
+# Seconds to wait before pushing the same refs again.
+_GIT_PUSH_RETRY_DELAY="${IMAGES_GIT_PUSH_RETRY_DELAY:-10}"
 
 # Push, unless publishing is disabled. Two jobs in one run can update the same
 # repository, so a branch can move between this job's clone and its push. When
 # that rejects a branch-only push, replay the local commits on top of the new
-# remote commits and push again. A failure without new remote commits, a rebase
-# conflict, or a push that also sends tags still fails.
+# remote commits and push again; a rebase conflict still fails. Any other
+# failure, including one for a push that sends tags, is retried with the same
+# refs after a pause: GitHub occasionally rejects a valid push with a bare
+# "(failed)", and a lost release tag is not recovered by later runs because
+# they find nothing new to release. Pushing the same refs again is safe: refs
+# that already landed are reported as up to date.
 _git_push() {
   local attempt branch
 
@@ -326,18 +332,22 @@ _git_push() {
 
   for (( attempt = 1; ; attempt++ )); do
     git push "$@" && return 0
-    if (( attempt >= _GIT_PUSH_ATTEMPTS )) || ! branch=$(_git_push_branch "$@"); then
+    if (( attempt >= _GIT_PUSH_ATTEMPTS )); then
       return 1
     fi
-    git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}" || return 1
-    if git merge-base --is-ancestor "origin/${branch}" HEAD; then
-      return 1
+    if branch=$(_git_push_branch "$@"); then
+      git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}" || return 1
+      if ! git merge-base --is-ancestor "origin/${branch}" HEAD; then
+        echo >&2 "origin/${branch} has new commits; rebasing onto them and pushing again"
+        if ! git rebase "origin/${branch}"; then
+          git rebase --abort 2>/dev/null || true
+          return 1
+        fi
+        continue
+      fi
     fi
-    echo >&2 "origin/${branch} has new commits; rebasing onto them and pushing again"
-    if ! git rebase "origin/${branch}"; then
-      git rebase --abort 2>/dev/null || true
-      return 1
-    fi
+    echo >&2 "Push failed; pushing the same refs again in ${_GIT_PUSH_RETRY_DELAY}s (attempt $(( attempt + 1 ))/${_GIT_PUSH_ATTEMPTS})"
+    sleep "${_GIT_PUSH_RETRY_DELAY}"
   done
 }
 

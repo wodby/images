@@ -2,6 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export IMAGES_GIT_PUSH_RETRY_DELAY=0
 . "${repo_root}/update.sh"
 test_root=$(mktemp -d)
 trap 'rm -rf "${test_root}"' EXIT
@@ -99,15 +100,51 @@ fi
 assert_eq "${local_head}" "$(git -C "${test_root}/job" rev-parse HEAD)"
 [[ -z "$(git --git-dir="${origin}" tag --list 9.9.9)" ]] || fail "tag was pushed"
 
-# A failure without new remote commits is not retried.
+# Make the origin reject the next push once, as GitHub sometimes does with a
+# bare "(failed)", then accept pushes again.
+fail_next_push() {
+  : > "${origin}/fail-next-push"
+  cat > "${origin}/hooks/pre-receive" <<'HOOK'
+#!/bin/sh
+if [ -f fail-next-push ]; then
+  rm -f fail-next-push
+  echo 'simulated server failure' >&2
+  exit 1
+fi
+HOOK
+  chmod +x "${origin}/hooks/pre-receive"
+}
+
+# A release tag the origin rejects once is pushed again and lands on the
+# commit it was made for.
 rm -rf "${test_root}/job"
 clone job
 commit_change job version 'version 7'
+git -C "${test_root}/job" push -q origin master
+git -C "${test_root}/job" tag -m 'Release' r7
+fail_next_push
+(cd "${test_root}/job" && _git_push origin r7 2>/dev/null) || fail "tag push after a server failure failed"
+assert_eq "$(git -C "${test_root}/job" rev-parse r7)" "$(git --git-dir="${origin}" rev-parse r7)"
+assert_eq "$(git -C "${test_root}/job" rev-parse HEAD)" "$(git --git-dir="${origin}" rev-parse 'r7^{commit}')"
+
+# A branch push the origin rejects once without new remote commits is pushed
+# again unchanged.
+commit_change job version 'version 8'
+local_head=$(git -C "${test_root}/job" rev-parse HEAD)
+fail_next_push
+(cd "${test_root}/job" && _git_push origin 2>/dev/null) || fail "branch push after a server failure failed"
+assert_eq "${local_head}" "$(git --git-dir="${origin}" rev-parse master)"
+rm -f "${origin}/hooks/pre-receive"
+
+# A push that keeps failing gives up after the last attempt and leaves the
+# clone as it was.
+rm -rf "${test_root}/job"
+clone job
+commit_change job version 'version 9'
 git -C "${test_root}/job" remote set-url --push origin "${test_root}/missing.git"
 local_head=$(git -C "${test_root}/job" rev-parse HEAD)
-if (cd "${test_root}/job" && _git_push origin 2>/dev/null); then
-  fail "push to a missing remote succeeded"
-fi
+attempts=$(cd "${test_root}/job" && { _git_push origin 2>&1 && echo pushed; } | grep -c 'pushing the same refs again' || true)
+assert_eq 2 "${attempts}"
 assert_eq "${local_head}" "$(git -C "${test_root}/job" rev-parse HEAD)"
 
 echo "Push retry tests passed"
