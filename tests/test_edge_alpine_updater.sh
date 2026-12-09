@@ -10,6 +10,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Failed pushes are retried; skip the pause between attempts.
+export IMAGES_GIT_PUSH_RETRY_DELAY=0
 . "${repo_root}/update.sh"
 export IMAGES_UPDATE_PUSH=1
 
@@ -566,7 +568,8 @@ assert_eq $'clone master\nprepare\nplan 3.1.0 3 latest\ncommit Release notes\npu
   assert_eq $'clone master\nprepare\ncommit Update Edge dependencies\n\n- change' "$(cat "${trace}")"
 )
 
-# Push failures must still fail the job and prevent release publication.
+# Push failures must still fail the job and prevent release publication once
+# every push attempt has failed.
 : >"${trace}"
 git() {
   case "${1}" in
@@ -577,7 +580,7 @@ git() {
 if update_edge_alpine; then
   fail "push failure was ignored"
 fi
-assert_eq $'clone master\nprepare\nplan 3.1.0 3 latest\ncommit Release notes\npush' "$(cat "${trace}")"
+assert_eq $'clone master\nprepare\nplan 3.1.0 3 latest\ncommit Release notes\npush\npush\npush' "$(cat "${trace}")"
 
 if (update_edge_alpine 4); then fail 'unsupported major accepted'; fi
 

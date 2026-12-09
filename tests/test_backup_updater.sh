@@ -2,6 +2,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Failed pushes are retried; skip the pause between attempts.
+export IMAGES_GIT_PUSH_RETRY_DELAY=0
 . "${repo_root}/update.sh"
 test_root=$(mktemp -d)
 trap 'rm -rf "${test_root}"' EXIT
