@@ -4,4 +4,4 @@ set -e
 
 . ../update.sh
 
-update_from_upstream "wodby/mautic" "7" "github.com/mautic/mautic"
+update_from_upstream "wodby/mautic" "7" "github.com/mautic/mautic" "packagist:mautic/recommended-project"
