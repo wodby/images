@@ -101,18 +101,7 @@ newer one, and a scheduled run must not replace a queued push run.
 
 ## Update reports
 
-Email digests and consolidated reports include a **Grype Exception Warnings** section
-when catalog image repositories contain configured `ignore` rules. Each warning shows
-the repository, branch, complete rule scope, and configuration URL so exceptions can
-be reviewed and removed after a fix is adopted. The report checks the default branch,
-using the first conventional `.grype.yaml`, `.grype.yml`, `.grype/config.yaml`, or `.grype/config.yml` file. Custom config paths,
-environment-only rules, and VEX files are not inspected. These are configured rules,
-not confirmed matches from a vulnerability scan. Lookup and parsing errors appear in
-the general warnings section.
-
-Exceptions alone do not trigger an email; digests retain the existing update-event
-and workflow/artifact-failure triggers. To generate a report locally, first install
-its dependencies with `python -m pip install -r scripts/requirements.txt`.
+To generate a report locally, first install its dependencies with `python -m pip install -r scripts/requirements.txt`.
 
 ## Vulnerability report
 
@@ -125,7 +114,8 @@ It scans what users pull: every catalog image's floating Docker Hub tags (such a
 `latest`, `1.27` or `1.27-dev`) updated in the last 60 days, once per image digest
 and architecture. Per-architecture, build, revision (`-r12`) and exact-version tags
 and the `-macos` variants are skipped. Scans run on native amd64 and arm64 runners
-with Grype and the image repository's `.grype.yaml`, if it has one.
+with Grype. No exceptions are applied: the report never blocks a build, so
+every finding with a fix is listed.
 
 High and critical findings with a fix are sorted into:
 
@@ -135,8 +125,7 @@ High and critical findings with a fix are sorted into:
   so the answer matches what a rebuild would install.
 - **Bundled components with a fixed version**: language packages and binaries,
   such as npm's bundled `tar` or the Go runtime in `gotpl`, listed once across all
-  images. Update the component if we ship it; otherwise add a reviewed exception to
-  the image repository's `.grype.yaml`.
+  images. Update the component if we ship it; otherwise it waits for upstream.
 - **Waiting for distribution packages**: the fix is not in the image's repositories
   yet, for example while Alpine's aarch64 repositories lag behind x86_64. Nothing to
   do; the next rebuild after the fix is published picks it up.
