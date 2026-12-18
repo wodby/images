@@ -71,17 +71,25 @@ printf '%s\n' \
 _get_image_release() {
   case "${1}" in
     wodby/nginx) echo '5.48.5' ;;
-    golang) echo '1.26.5-alpine3.23' ;;
     *) return 1 ;;
   esac
 }
 
-_get_image_tags() { _get_image_release "$@"; }
+# Published golang tags. Apply the updater's own filter, as Docker Hub tag
+# selection does: the newest Go 1.26 patch is no longer built for Alpine 3.23.
+golang_tags=(1.26.4-alpine3.23 1.26.5-alpine3.24 1.26.5-alpine3.25 1.26.5-bookworm 1.27.0-alpine3.25)
+_get_image_tags() {
+  case "${1}" in
+    golang) printf '%s\n' "${golang_tags[@]}" | command grep -P "${2}" | sort -rV | head -n1 ;;
+    *) _get_image_release "$@" ;;
+  esac
+}
 
 _get_image_digest() {
   case "${1}:${2}" in
     wodby/nginx:1.31-5.48.5) echo 'sha256:new-nginx' ;;
-    golang:1.26.5-alpine3.23) echo 'sha256:new-go' ;;
+    golang:1.26.5-alpine3.25) echo 'sha256:new-go' ;;
+    golang:1.26.5-alpine3.24) echo 'sha256:older-alpine-go' ;;
     *) return 1 ;;
   esac
 }
@@ -118,7 +126,8 @@ _github_api() {
 }
 
 _prepare_edge_alpine_update "${dockerfile}" || fail "expected image pin updates"
-assert_file_line 'ARG GO_IMAGE=golang:1.26.5-alpine3.23@sha256:new-go' "${dockerfile}"
+# The newest Go patch moves to the newest Alpine release it is built for.
+assert_file_line 'ARG GO_IMAGE=golang:1.26.5-alpine3.25@sha256:new-go' "${dockerfile}"
 assert_file_line 'ARG NGINX_IMAGE=wodby/nginx:1.31-5.48.5@sha256:new-nginx' "${dockerfile}"
 assert_file_line 'ARG LEGO_VERSION=v5.6.1' "${dockerfile}"
 assert_file_line 'ARG LEGO_COMMIT=dddddddddddddddddddddddddddddddddddddddd' "${dockerfile}"
@@ -152,6 +161,29 @@ if _prepare_edge_alpine_update "${dockerfile}"; then
 else
   assert_eq "1" "$?"
 fi
+
+# Neither the Go patch nor the Alpine release moves backwards.
+(
+  golang_tags=(1.26.5-alpine3.24)
+  if _prepare_edge_alpine_update "${dockerfile}" 2>/dev/null; then
+    fail "an older Alpine release of the Go image was adopted"
+  else
+    assert_eq "2" "$?"
+  fi
+  assert_file_line 'ARG GO_IMAGE=golang:1.26.5-alpine3.25@sha256:new-go' "${dockerfile}"
+)
+
+# A Go image outside the Go 1.26 Alpine line is left for review.
+(
+  off_line="${test_root}/Dockerfile.off-line"
+  sed -E 's|^ARG GO_IMAGE=.*$|ARG GO_IMAGE=golang:1.26.5-bookworm@sha256:debian|' "${dockerfile}" >"${off_line}"
+  if _prepare_edge_alpine_update "${off_line}" 2>/dev/null; then
+    fail "a Go image outside the Alpine line was replaced"
+  else
+    assert_eq "2" "$?"
+  fi
+  assert_file_line 'ARG GO_IMAGE=golang:1.26.5-bookworm@sha256:debian' "${off_line}"
+)
 
 # An override for a module the release no longer uses is dropped.
 (

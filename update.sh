@@ -1769,8 +1769,6 @@ _prepare_edge_alpine_update() {
   local go_digest
   local current_go_image
   local current_go_tag
-  local current_go_version
-  local candidate_go_version
   local update_status
   local updated=""
 
@@ -1790,21 +1788,25 @@ _prepare_edge_alpine_update() {
     "${nginx_revision}" \
     "${current_nginx_revision}" _image_release_is_newer || return 2
 
-  go_tag=$(_get_image_tags "golang" '^1\.26\.[0-9]+-alpine3\.23$') || return 2
+  # The Go image only builds static binaries (CGO_ENABLED=0), so its Alpine
+  # release does not reach Edge. Follow the newest Go 1.26 patch on the newest
+  # Alpine 3.x it is published for: the Go images drop older Alpine releases,
+  # and pinning one stops Go security patches.
+  go_tag=$(_get_image_tags "golang" '^1\.26\.[0-9]+-alpine3\.[0-9]+$') || return 2
   go_digest=$(_get_image_digest "golang" "${go_tag}") || return 2
 
   current_go_image=$(_dockerfile_arg_value "GO_IMAGE" "${dockerfile}") || return 2
   current_go_tag=$(_image_ref_tag "${current_go_image}")
-  if [[ ! "${current_go_tag}" =~ ^1\.26\.[0-9]+-alpine3\.23$ ]]; then
-    echo >&2 "Expected GO_IMAGE to remain on the Go 1.26 / Alpine 3.23 compatibility line"
+  if [[ ! "${current_go_tag}" =~ ^1\.26\.[0-9]+-alpine3\.[0-9]+$ ]]; then
+    echo >&2 "Expected GO_IMAGE to remain on the Go 1.26 / Alpine 3.x compatibility line"
     return 2
   fi
-  current_go_version="${current_go_tag%-alpine3.23}"
-  candidate_go_version="${go_tag%-alpine3.23}"
+  # Version order compares the Go patch first, then the Alpine release, so
+  # neither can move backwards.
   _edge_require_current_or_newer \
     "Go image" \
-    "${candidate_go_version}" \
-    "${current_go_version}" || return 2
+    "${go_tag}" \
+    "${current_go_tag}" || return 2
 
   if _update_dockerfile_arg_image \
     "NGINX_IMAGE" \
