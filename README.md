@@ -253,7 +253,7 @@ preserved. Parent lookup failures leave the checkout unchanged.
 |-----------------------|-------------------------|------------------------------------------|
 | [wodby/adminer]       | [vrana/adminer]         | `6`                                      |
 | [wodby/cachet]        | [CachetHQ/Cachet]       | `2`                                      |
-| [wodby/drupal]        | [drupal]                | `11`, `10`                               |
+| [wodby/drupal]        | [drupal]                | `12`, `11`, `10`                         |
 | [wodby/drupal-cms]    | [drupal-cms]            | `2`                                      |
 | [wodby/mariadb]       | [mariadb]               | `12.3`, `11.8`, `11.4`, `10.11`          |
 | [wodby/matomo]        | [matomo-org/matomo]     | `6`, `5`                                 |
