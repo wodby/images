@@ -55,7 +55,6 @@ def event_counts(report: dict[str, Any], workflow_result: str, artifact_result: 
         "update_events": int(totals.get("update_events") or 0),
         "eol_notifications": int(totals.get("eol_notifications") or 0),
         "major_version_notifications": int(totals.get("major_version_notifications") or 0),
-        "grype_exceptions": len(report.get("grype_exceptions") or []),
         "warnings": int(totals.get("warnings") or 0),
     }
 

@@ -29,8 +29,8 @@ Finding categories:
              Nothing to do; it moves to "rebuild" once the fix is published.
   unchecked  An OS package finding whose repositories could not be queried.
 
-Findings without a fix, below the severity cutoff, or ignored by the image
-repository's .grype.yaml are only counted.
+Findings without a fix or below the severity cutoff are only counted. No
+exceptions are applied: the report never blocks anything.
 """
 
 import argparse
@@ -170,7 +170,7 @@ def plan(args):
         refs = {image: ref for image, ref in refs.items() if image in wanted}
     hub = Hub(os.environ.get('DOCKERHUB_USERNAME', ''), os.environ.get('DOCKERHUB_TOKEN', ''))
     since = (datetime.now(timezone.utc) - timedelta(days=args.days)).isoformat()
-    targets, warnings, configs = [], [], {}
+    targets, warnings = [], []
     for image, ref in sorted(refs.items()):
         try:
             found = select_targets(image, hub.tags(image, since))
@@ -180,19 +180,12 @@ def plan(args):
         if not found:
             warnings.append(f'`{image}` has no floating tags updated in the last {args.days} days')
         targets.extend(found)
-        # The image repository's Grype configuration lists its reviewed exceptions.
-        try:
-            config = image_update_report.fetch_grype_config(image, ref)
-            if config:
-                configs[image] = {'path': config[0], 'text': config[1]}
-        except OSError as error:
-            warnings.append(f'Could not read the Grype configuration of `{image}`: {error}')
     assignments = shard_targets(targets, args.shards)
     for target in targets:
         target['shards'] = {arch: assignments[(target['image'], target['digest'], arch)]
                             for arch in target['arches']}
     result = {'generated_at': datetime.now(timezone.utc).isoformat(), 'days': args.days,
-              'shards': args.shards, 'targets': targets, 'grype_configs': configs, 'warnings': warnings}
+              'shards': args.shards, 'targets': targets, 'warnings': warnings}
     Path(args.output).write_text(json.dumps(result, indent=2) + '\n')
     matrix = {'include': [{'arch': arch, 'shard': shard,
                            'runner': 'ubuntu-24.04-arm' if arch == 'arm64' else 'ubuntu-24.04'}
@@ -346,8 +339,6 @@ def classify(report, repositories, cutoff='high'):
             fixed.append(match)
         else:
             unfixed += 1
-    ignored = sum(1 for m in report.get('ignoredMatches') or []
-                  if severity_rank(m['vulnerability'].get('severity')) >= severity_rank(cutoff))
     wanted, notes = {}, []
     for match in fixed:
         kind = match['artifact'].get('type')
@@ -375,10 +366,10 @@ def classify(report, repositories, cutoff='high'):
             findings.append(finding(match, 'unchecked'))
     distro = report.get('distro') or {}
     return {'distro': ' '.join(filter(None, [distro.get('name'), distro.get('version')])),
-            'findings': findings, 'unfixed': unfixed, 'ignored': ignored, 'notes': notes}
+            'findings': findings, 'unfixed': unfixed, 'notes': notes}
 
 
-def scan_target(target, arch, grype, config, cutoff, run=subprocess.run, repositories=ImageRepositories):
+def scan_target(target, arch, grype, cutoff, run=subprocess.run, repositories=ImageRepositories):
     reference = f'{target["image"]}@{target["digest"]}'
     platform = f'linux/{arch}'
     base = {'image': target['image'], 'digest': target['digest'], 'tags': target['tags'], 'arch': arch,
@@ -387,10 +378,6 @@ def scan_target(target, arch, grype, config, cutoff, run=subprocess.run, reposit
         output = Path(directory) / 'grype.json'
         command = [grype, f'registry:{reference}', '--platform', platform, '--by-cve',
                    '--output', f'json={output}', '--quiet']
-        if config:
-            path = Path(directory) / 'grype.yaml'
-            path.write_text(config)
-            command[2:2] = ['--config', str(path)]
         env = {**os.environ, 'GRYPE_SEARCH_SCOPE': 'squashed', 'GRYPE_DB_AUTO_UPDATE': 'false',
                'GRYPE_CHECK_FOR_APP_UPDATE': 'false'}
         result = run(command, text=True, capture_output=True, env=env, timeout=1200)
@@ -402,14 +389,12 @@ def scan_target(target, arch, grype, config, cutoff, run=subprocess.run, reposit
 
 def scan(args):
     plan_data = json.loads(Path(args.plan).read_text())
-    configs = plan_data.get('grype_configs') or {}
     targets = [t for t in plan_data['targets'] if t.get('shards', {}).get(args.arch) == args.shard]
     results = []
     for number, target in enumerate(targets, 1):
         started = time.monotonic()
         try:
-            result = scan_target(target, args.arch, args.grype,
-                                 (configs.get(target['image']) or {}).get('text'), args.severity_cutoff)
+            result = scan_target(target, args.arch, args.grype, args.severity_cutoff)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             result = {'image': target['image'], 'digest': target['digest'], 'tags': target['tags'],
                       'arch': args.arch, 'error': str(error)[-500:]}
@@ -456,7 +441,6 @@ def merge(results, previous_keys=None):
             continue
         totals['scans'] += 1
         totals['unfixed'] += result.get('unfixed', 0)
-        totals['ignored'] += result.get('ignored', 0)
         for note in result.get('notes') or []:
             notes.append(f'{label} ({result["arch"]}): {note}')
         for item in result.get('findings') or []:
@@ -565,8 +549,7 @@ def lines_for(report, today=None):
                  for g in sections['component']]
     blocks.append(('Bundled components with a fixed version', 'Language packages and binaries that come '
                    'from an upstream release or from how we build or download them. Update the component '
-                   'if we ship it ourselves; otherwise it waits for upstream, and a reviewed `.grype.yaml` '
-                   'exception in the image repository keeps it out of this list.', component))
+                   'if we ship it ourselves; otherwise it waits for upstream.', component))
     waiting = [(False, f'{", ".join(f"`{p}`" for p in g["packages"])} {g["version"]} on {g["distro"]} '
                 f'{g["arch"]} → {short(g["fixed"], 2)} ({short(g["ids"], 3)}): {plural(len(g["images"]), "image")}')
                for g in sections['waiting']]
@@ -594,8 +577,7 @@ def summary_line(report):
         line += f' {plural(new_actionable(report), "actionable item")} new since the previous report.'
     else:
         line += ' No previous report to compare with, so every actionable item counts as new.'
-    return line + (f' Not listed: {totals.get("unfixed", 0)} high or critical findings without a fix and '
-                   f'{totals.get("ignored", 0)} ignored by image repository exceptions.')
+    return line + f' Not listed: {totals.get("unfixed", 0)} high or critical findings without a fix.'
 
 
 def render_markdown(report, run_url=''):

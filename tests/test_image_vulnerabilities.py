@@ -67,7 +67,7 @@ class Repositories:
 
 def result(image='wodby/go', tags=('latest', '1'), arch='arm64', findings=(), digest='sha256:a', **extra):
     return {'image': image, 'digest': digest, 'tags': list(tags), 'arch': arch, 'updated': '2026-12-18',
-            'distro': 'alpine 3.25.1', 'findings': list(findings), 'unfixed': 0, 'ignored': 0,
+            'distro': 'alpine 3.25.1', 'findings': list(findings), 'unfixed': 0,
             'notes': [], **extra}
 
 
@@ -133,8 +133,8 @@ class ParserTests(unittest.TestCase):
 
 
 class ClassifyTests(unittest.TestCase):
-    def classify(self, matches, repositories, ignored=()):
-        return vuln.classify({'matches': list(matches), 'ignoredMatches': list(ignored),
+    def classify(self, matches, repositories):
+        return vuln.classify({'matches': list(matches),
                               'distro': {'name': 'alpine', 'version': '3.25.1'}}, repositories)
 
     def test_categories(self):
@@ -152,12 +152,12 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classified['findings'][3]['locations'], ['/usr/local/bin/gotpl'])
         self.assertEqual(classified['distro'], 'alpine 3.25.1')
 
-    def test_unfixed_low_and_ignored_findings_are_only_counted(self):
+    def test_unfixed_and_low_findings_are_only_counted(self):
         repositories = Repositories()
-        classified = self.classify([match(state='not-fixed', fixes=()), match(severity='Medium')],
-                                   repositories, ignored=[match(), match(severity='Low')])
+        classified = self.classify([match(state='not-fixed', fixes=()), match(severity='Medium')], repositories)
         self.assertEqual(classified['findings'], [])
-        self.assertEqual((classified['unfixed'], classified['ignored']), (1, 1))
+        self.assertEqual(classified['unfixed'], 1)
+        self.assertNotIn('ignored', classified)
         self.assertEqual(repositories.calls, [])
 
     def test_a_fix_is_waiting_only_when_no_listed_version_is_offered(self):
@@ -183,12 +183,12 @@ class ScanTests(unittest.TestCase):
 
         target = {'image': 'wodby/go', 'digest': 'sha256:a', 'tags': ['latest'], 'updated': '2026-12-18'}
         commands = []
-        scanned = vuln.scan_target(target, 'arm64', 'grype', 'ignore: []\n', 'high',
+        scanned = vuln.scan_target(target, 'arm64', 'grype', 'high',
                                    run=lambda command, **kw: commands.append(command) or Failed())
         self.assertEqual(scanned['error'], 'unauthorized')
         self.assertIn('registry:wodby/go@sha256:a', commands[0])
         self.assertEqual(commands[0][commands[0].index('--platform') + 1], 'linux/arm64')
-        self.assertIn('--config', commands[0])
+        self.assertNotIn('--config', commands[0])
 
 
 class ReportTests(unittest.TestCase):
