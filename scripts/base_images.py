@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -16,6 +17,10 @@ DIGEST = re.compile(r"sha256:[a-f0-9]{64}\Z")
 PIN = re.compile(r"BASE_IMAGE_DIGEST_([A-Za-z0-9_][A-Za-z0-9_.-]*) := (sha256:[a-f0-9]{64})\Z")
 BUILDER = re.compile(r"(BUILD_IMAGE_[A-Z0-9_]+) := ([a-z0-9_.-]+(?:/[a-z0-9_.-]+)?):([A-Za-z0-9_][A-Za-z0-9_.-]*)@(sha256:[a-f0-9]{64})\Z")
 IMAGE_RELEASE = re.compile(r"-(?:r(?:0|[1-9][0-9]*)|\d+\.\d+\.\d+)$")
+# Wodby images are built for these platforms only. A multi-platform base whose
+# manifests for them are unchanged gives the same build input, even when its
+# index digest moved because another platform or an attestation was replaced.
+BUILD_ARCHES = ("amd64", "arm64")
 
 
 def resolve_digest(repository, tag):
@@ -36,6 +41,53 @@ def resolve_digest(repository, tag):
             if attempt == 3 or isinstance(exc, HTTPError) and exc.code not in (429, 500, 502, 503, 504):
                 raise ValueError(f"Cannot resolve {repository}:{tag}: {exc}") from exc
             time.sleep(2 ** attempt)
+
+
+def resolve_platforms(repository, digest):
+    """Map each build architecture to its manifest digest in a multi-platform image.
+
+    Returns None when the reference is a single-platform manifest or does not
+    list every build architecture exactly once, so callers can only compare
+    images whose build inputs are fully known.
+    """
+    image = f"{repository}@{digest}"
+    for attempt in range(4):
+        result = subprocess.run(
+            ["docker", "buildx", "imagetools", "inspect", image, "--format", "{{json .Manifest}}"],
+            text=True, capture_output=True)
+        if not result.returncode:
+            break
+        # A digest the registry no longer serves cannot be compared; report it
+        # as unknown so the refresh moves the pin instead of failing forever.
+        if re.search(r"manifest unknown|no such manifest|: not found", result.stderr, re.I):
+            return None
+        if attempt == 3:
+            raise ValueError(f"Cannot inspect {image}: {result.stderr.strip()}")
+        time.sleep(2 ** attempt)
+    try:
+        manifest = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"Invalid manifest for {image}") from error
+    platforms = {}
+    for item in manifest.get("manifests") or []:
+        platform = item.get("platform") or {}
+        arch = platform.get("architecture")
+        if platform.get("os") != "linux" or arch not in BUILD_ARCHES:
+            continue
+        if arch in platforms or not DIGEST.fullmatch(item.get("digest", "")):
+            return None
+        platforms[arch] = item["digest"]
+    return platforms if set(platforms) == set(BUILD_ARCHES) else None
+
+
+def same_build_input(repository, previous, digest, platforms=resolve_platforms):
+    """Tell whether two digests of one tag give identical images on every build architecture."""
+    if previous == digest:
+        return True
+    before = platforms(repository, previous)
+    if before is None:
+        return False
+    return before == platforms(repository, digest)
 
 
 class BaseImages:
@@ -85,8 +137,12 @@ class BaseImages:
             raise ValueError(f"Expected one base image for line {line}, found {candidates}")
         return self.reference(candidates[0])
 
-    def update(self, mode, old="", new="", resolver=resolve_digest):
-        """Resolve every candidate before replacing the file; failures leave it intact."""
+    def update(self, mode, old="", new="", resolver=resolve_digest, platforms=resolve_platforms):
+        """Resolve every candidate before replacing the file; failures leave it intact.
+
+        A refresh keeps a pin whose new digest only changed other platforms or
+        attestations, so the image is not rebuilt or released for it.
+        """
         candidate = dict(self.pins)
         builders = dict(self.builders)
         changes = []
@@ -117,6 +173,8 @@ class BaseImages:
                 raise ValueError(f"Invalid digest for {self.repository}:{tag}")
             if mode == "version":
                 candidate.pop(previous)
+            elif mode == "refresh" and same_build_input(self.repository, self.pins[tag], digest, platforms):
+                digest = self.pins[tag]
             candidate[tag] = digest
             if self.pins.get(tag) != digest:
                 changes.append((self.reference(previous), self.reference(tag, candidate)))
@@ -125,6 +183,8 @@ class BaseImages:
                 digest = resolver(repository, tag)
                 if not DIGEST.fullmatch(digest):
                     raise ValueError(f"Invalid builder digest for {repository}:{tag}")
+                if same_build_input(repository, previous, digest, platforms):
+                    digest = previous
                 builders[key] = (repository, tag, digest)
                 if digest != previous:
                     changes.append((f"{repository}:{tag}@{previous}", f"{repository}:{tag}@{digest}"))

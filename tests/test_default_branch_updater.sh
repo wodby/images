@@ -34,7 +34,7 @@ if mode == 'repository':
 else:
     def resolve(repository, tag):
         return os.environ['TEST_PARENT_DIGEST' if '-r' in tag else 'TEST_FLOATING_DIGEST']
-    changes = pins.update(mode, new=sys.argv[3] if mode == 'stability' else '', resolver=resolve)
+    changes = pins.update(mode, new=sys.argv[3] if mode == 'stability' else '', resolver=resolve, platforms=lambda repository, digest: None)
     for old, new in changes:
         print(f'{old} -> {new}')
 PY

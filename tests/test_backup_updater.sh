@@ -70,7 +70,7 @@ else:
             raise ValueError('Registry lookup failed')
         return 'sha256:' + str(10+int(tag[3:])).zfill(64)
     new = args[args.index('--new')+1] if '--new' in args else ''
-    for old, new in pins.update(args[0], new=new, resolver=resolve):
+    for old, new in pins.update(args[0], new=new, resolver=resolve, platforms=lambda repository, digest: None):
         print(f'{old} -> {new}')
 PY
 }
