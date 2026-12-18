@@ -57,6 +57,10 @@ for pair in 'r2 r10' 'r1 r1' 'r0 r1' 'r0 r0' '99.9.9 r1' 'r00 4.0.0' 'r01 4.0.0'
  if _image_release_is_newer "$candidate" "$current"; then fail "invalid transition: $pair"; fi
 done
 
+# Unless a test says otherwise, every revision on Docker Hub has its release.
+eval "real$(declare -f _image_repo_revisions)"
+_image_repo_revisions() { for n in $(seq 0 1000); do echo "r${n}"; done; }
+
 # Registry lookup filters the exact runtime and variant, scans every page, and
 # prefers revisions even when a legacy release was pushed more recently.
 curl() {
@@ -101,6 +105,53 @@ curl() {
 if _get_image_release wodby/drupal 10-; then fail 'partial revision result accepted'; fi
 curl() { return 22; }
 if _get_image_release wodby/php 8.5-; then fail 'registry error ignored'; fi
+
+# A revision tag on Docker Hub without a release in the image repository, such
+# as one added by hand, is skipped; the newest real release wins.
+curl() { echo '{"next":null,"results":[{"name":"12.3-r99"},{"name":"12.3-r29"},{"name":"12.3-r28"}]}'; }
+_image_repo_revisions() { assert_eq wodby/mariadb "$1"; printf '%s\n' r27 r28 r29; }
+assert_eq r29 "$(_get_image_release wodby/mariadb 12.3- 2>/dev/null)"
+assert_eq 'Ignoring wodby/mariadb:12.3-r99: wodby/mariadb has no r99 release' "$(_get_image_release wodby/mariadb 12.3- 2>&1 >/dev/null)"
+# Variants carry the repository's release number as well.
+curl() { echo '{"next":null,"results":[{"name":"8.5-dev-r99"},{"name":"8.5-dev-r24"}]}'; }
+_image_repo_revisions() { printf '%s\n' r24; }
+assert_eq r24 "$(_get_image_release wodby/php 8.5-dev- 2>/dev/null)"
+# Full-version aliases count their own builds and are not checked.
+curl() { echo '{"next":null,"results":[{"name":"8.5.14-r3"},{"name":"8.5.14-r0"}]}'; }
+_image_repo_revisions() { fail 'full-version alias checked against release tags'; }
+assert_eq r3 "$(_get_image_release wodby/php 8.5.14-)"
+# Legacy releases are not revisions and are not checked either.
+curl() {
+ case "${*: -1}" in
+  *'name=8.5-r') echo '{"next":null,"results":[]}' ;;
+  *) echo '{"next":null,"results":[{"name":"8.5-4.71.12"}]}' ;;
+ esac
+}
+assert_eq 4.71.12 "$(_get_image_release wodby/php 8.5-)"
+# With no release behind any revision, nothing is returned rather than a guess.
+curl() {
+ case "${*: -1}" in
+  *'name=12.3-r') echo '{"next":null,"results":[{"name":"12.3-r99"}]}' ;;
+  *) echo '{"next":null,"results":[]}' ;;
+ esac
+}
+_image_repo_revisions() { printf '%s\n' r1; }
+if _get_image_release wodby/mariadb 12.3- 2>/dev/null; then fail 'revision without a release accepted'; fi
+# Failing to read the release tags fails the lookup instead of skipping the check.
+curl() { echo '{"next":null,"results":[{"name":"12.3-r29"}]}'; }
+_image_repo_revisions() { return 1; }
+if _get_image_release wodby/mariadb 12.3- 2>/dev/null; then fail 'release tag lookup failure ignored'; fi
+# The release tags are read from the image's GitHub repository; other tags,
+# including full-version aliases and leading zeros, are ignored.
+git() {
+ assert_eq 'ls-remote --tags --refs https://github.com/wodby/mariadb.git refs/tags/r*' "$*"
+ printf '%s\trefs/tags/%s\n' a1 r29 b2 r3 c3 r03 d4 r29-rc1 e5 rx
+}
+assert_eq $'r29\nr3' "$(real_image_repo_revisions wodby/mariadb)"
+git() { return 128; }
+if real_image_repo_revisions wodby/mariadb 2>/dev/null; then fail 'git ls-remote failure ignored'; fi
+unset -f git
+_image_repo_revisions() { for n in $(seq 0 1000); do echo "r${n}"; done; }
 
 # A descendant keeps its current pin until an actual published parent release
 # is available. Both workflow variable names remain usable during rollout.

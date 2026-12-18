@@ -60,6 +60,9 @@ repository release directly, such as `wodby/sshd:r102`.
 - Previously published image tags remain available. Parent-image and Docker4X updates
   accept both formats, prefer published revisions for the selected runtime and
   variant, and never automatically move from a revision back to a legacy tag.
+  A major/minor revision tag such as `11.4-r102` counts only when the image's
+  GitHub repository has the release tag `r102`; a revision tag pushed to Docker
+  Hub without one, for example by hand, is ignored.
 
 Upstream version formats differ. PostgreSQL `17.11` and Squid `7.6` are complete
 versions, so `17.11-r0` and `7.6-r0` use the full-version counter; `17-r102` and

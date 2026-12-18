@@ -147,10 +147,32 @@ _get_image_tags() {
 # Select a published release for an exact runtime/variant prefix. Prefer the
 # revision format, retaining legacy tags until the parent publishes its first rN.
 # Docker Hub orders pages by update time, so inspect every matching page.
+# Print the revision release tags (rN) of an image's GitHub repository, one per
+# line. Every wodby image is built from the GitHub repository of the same name,
+# and each revision release is a tag there.
+_image_repo_revisions() {
+  local slug="${1}"
+  local refs
+
+  refs=$(git ls-remote --tags --refs "https://github.com/${slug}.git" 'refs/tags/r*') || {
+    echo >&2 "Failed to list release tags of ${slug}"
+    return 1
+  }
+  sed -n -E 's#^[0-9a-f]+[[:space:]]+refs/tags/(r(0|[1-9][0-9]*))$#\1#p' <<<"${refs}"
+}
+
+# A revision alias of a major/minor line or variant (8.5-r24, 8.5-dev-r24,
+# 12.3-r29) carries the repository's release number. Full-version aliases
+# (8.5.14-r0) count their own builds, so they have no matching release tag.
+_revision_alias_needs_release_tag() {
+  [[ ! "${1}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-|$) ]]
+}
+
 _get_image_release() {
   local slug="${1}"
   local prefix="${2:-}"
   local page response tag candidate query_prefix latest=""
+  local release_tags="" release_tags_loaded=0
   local url="https://hub.docker.com/v2/namespaces/${slug%/*}/repositories/${slug#*/}/tags"
   # Revisions always supersede legacy releases. Query them separately so old
   # runtime tags do not exhaust Docker Hub's anonymous pagination limit.
@@ -167,6 +189,19 @@ _get_image_release() {
         [[ "${tag}" == "${query_prefix}"* ]] || continue
         candidate="${tag#"${prefix}"}"
         [[ "${candidate}" =~ ^r(0|[1-9][0-9]*)$ || "${candidate}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+        # A revision tag pushed to Docker Hub without a release behind it, such
+        # as one added by hand, must not become the pin: every real release
+        # after it would compare as older.
+        if [[ "${candidate}" == r* ]] && _revision_alias_needs_release_tag "${prefix}"; then
+          if [[ "${release_tags_loaded}" == 0 ]]; then
+            release_tags=$(_image_repo_revisions "${slug}") || return 1
+            release_tags_loaded=1
+          fi
+          if ! grep -qxF "${candidate}" <<<"${release_tags}"; then
+            echo >&2 "Ignoring ${slug}:${tag}: ${slug} has no ${candidate} release"
+            continue
+          fi
+        fi
         if [[ -z "${latest}" ]] || _image_release_is_newer "${candidate}" "${latest}"; then
           latest="${candidate}"
         fi
