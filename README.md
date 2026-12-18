@@ -96,6 +96,36 @@ so an older `master` run cannot finish after a newer one and move floating tags
 back. The event is part of the group because GitHub replaces a pending run with a
 newer one, and a scheduled run must not replace a queued push run.
 
+## Vulnerability gate
+
+Image builds scan each built image with `.github/actions/grype`:
+
+```yaml
+- uses: wodby/images/.github/actions/grype@<commit>
+  with:
+    image: docker:${{ steps.build-image.outputs.image }}
+```
+
+The first step prints the full Grype report. The second step rejects high and
+critical vulnerabilities that have a fix, after applying the calling repository's
+reviewed exceptions: `exceptions`, else `.github/actions/grype/exceptions.yaml`,
+else Grype reads `.grype.yaml`.
+
+A fix in the vulnerability database is not always one the image can install.
+Alpine and Debian publish advisories before every repository has the fixed
+package, and Alpine's aarch64 repositories can lag behind x86_64 for days. For
+each blocking `apk` or `deb` finding, the gate starts the built image for its
+platform and asks its own package manager which versions its repositories offer.
+When none of them is the fixed version or newer, the finding is deferred: it is
+shown as a warning and in the job summary, and does not fail the build. The next
+build checks again, so the finding blocks as soon as the fix is published and the
+image still lacks it. No exception has to be written or removed for this case.
+
+Everything else still blocks: OS packages whose fix the repositories offer,
+language packages and binaries, which need an upstream release and a reviewed
+exception, and any finding the gate cannot check because the image cannot be
+started or has no package manager. `scripts/grype_gate.py` holds the rules.
+
 ## Update reports
 
 Email digests and consolidated reports include a **Grype Exception Warnings** section

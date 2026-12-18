@@ -1,0 +1,79 @@
+name: Scan image vulnerabilities
+description: >-
+  Report all CVEs, then reject high or critical vulnerabilities whose fix the
+  image can install. A fixed OS package that the image's repositories do not
+  offer yet is reported as a warning until it is published; see
+  scripts/grype_gate.py.
+inputs:
+  image:
+    description: 'Exact image reference with a docker: or registry: source prefix'
+    required: true
+  platform:
+    description: Optional target platform for multi-architecture images
+    required: false
+    default: ''
+  only-fixed:
+    description: Limit the release gate to vulnerabilities with an available fix
+    default: 'true'
+  severity-cutoff:
+    description: Lowest severity that blocks the release
+    default: high
+  exceptions:
+    description: >-
+      Grype configuration with reviewed exceptions, applied to the gate only.
+      Defaults to the calling repository's .github/actions/grype/exceptions.yaml
+      when it exists; otherwise Grype reads the repository's .grype.yaml.
+    default: ''
+  grype-version:
+    description: Grype release used by both steps
+    default: v0.118.0
+runs:
+  using: composite
+  steps:
+    - name: Report all vulnerabilities
+      uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+      env:
+        # Scan the final filesystem, excluding deleted or replaced lower-layer files.
+        GRYPE_SEARCH_SCOPE: squashed
+        GRYPE_PLATFORM: ${{ inputs.platform }}
+        GRYPE_DB_REQUIRE_UPDATE_CHECK: 'true'
+      with:
+        image: ${{ inputs.image }}
+        grype-version: ${{ inputs.grype-version }}
+        cache-db: 'true'
+        output-format: table
+        by-cve: 'true'
+        only-fixed: 'false'
+        fail-build: 'false'
+    - id: grype
+      uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+      with:
+        grype-version: ${{ inputs.grype-version }}
+    - name: Check high and critical vulnerabilities
+      shell: bash
+      env:
+        GRYPE_BIN: ${{ steps.grype.outputs.cmd }}
+        GRYPE_SEARCH_SCOPE: squashed
+        GRYPE_PLATFORM: ${{ inputs.platform }}
+        GRYPE_DB_REQUIRE_UPDATE_CHECK: 'true'
+        GATE_IMAGE: ${{ inputs.image }}
+        GATE_PLATFORM: ${{ inputs.platform }}
+        GATE_ONLY_FIXED: ${{ inputs.only-fixed }}
+        GATE_SEVERITY: ${{ inputs.severity-cutoff }}
+        GATE_EXCEPTIONS: ${{ inputs.exceptions }}
+      run: |
+        set -euo pipefail
+        # Apply the reviewed exceptions only to the gate, never the full report.
+        exceptions="$GATE_EXCEPTIONS"
+        if [[ -z "$exceptions" && -f .github/actions/grype/exceptions.yaml ]]; then
+          exceptions=.github/actions/grype/exceptions.yaml
+        fi
+        config=()
+        if [[ -n "$exceptions" ]]; then
+          config=(--config "$exceptions")
+        fi
+        report="$RUNNER_TEMP/grype-gate-$GITHUB_RUN_ATTEMPT-$RANDOM.json"
+        "$GRYPE_BIN" "$GATE_IMAGE" "${config[@]}" --by-cve --output "json=$report"
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/grype_gate.py" \
+          --report "$report" --image "$GATE_IMAGE" --platform "$GATE_PLATFORM" \
+          --severity-cutoff "$GATE_SEVERITY" --only-fixed "$GATE_ONLY_FIXED"
