@@ -1,7 +1,10 @@
 """The nightly vulnerability report scans what users pull and reports only what needs action."""
+import argparse
+from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -149,6 +152,32 @@ class PlanTests(unittest.TestCase):
             hub = vuln.Hub('', '')
         urlopen.assert_not_called()
         self.assertEqual((hub.token, hub.warnings), (None, []))
+
+    def test_refused_token_lists_tags_anonymously(self):
+        hub = vuln.Hub(sleep=lambda seconds: self.fail('a refused token is not a rate limit'))
+        hub.token = 't1'
+        refused = urllib.error.HTTPError('u', 403, 'Forbidden', {}, None)
+        with patch.object(vuln.urllib.request, 'urlopen',
+                          side_effect=[refused, self.response({'results': []}), self.response({})]) as urlopen:
+            self.assertEqual(hub.get('https://hub.docker.com/v2/x'), {'results': []})
+            hub.get('https://hub.docker.com/v2/y')
+        sent = [call.args[0] for call in urlopen.call_args_list]
+        self.assertEqual([r.has_header('Authorization') for r in sent], [True, False, False])
+        self.assertIsNone(hub.token)
+        self.assertEqual(len(hub.warnings), 1)
+        self.assertIn('refused the access token', hub.warnings[0])
+
+    def test_plan_fails_when_no_image_can_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = argparse.Namespace(readme='README.md', output=str(Path(tmp, 'plan.json')), shards=2,
+                                      days=60, images='')
+            refused = urllib.error.HTTPError('u', 500, 'Server Error', {}, None)
+            with patch.dict(os.environ, {'DOCKERHUB_USERNAME': '', 'DOCKERHUB_TOKEN': '', 'GITHUB_OUTPUT': ''}), \
+                    patch.object(vuln, 'catalog', return_value={'wodby/go': 'wodby/go', 'wodby/nginx': 'wodby/nginx'}), \
+                    patch.object(vuln.urllib.request, 'urlopen', side_effect=refused), \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(vuln.plan(args), 1)
+            self.assertEqual(len(json.loads(Path(tmp, 'plan.json').read_text())['warnings']), 2)
 
     def test_hub_stops_at_tags_older_than_the_window(self):
         hub = vuln.Hub()

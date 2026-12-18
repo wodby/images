@@ -102,21 +102,29 @@ class Hub:
                     raise
 
     def get(self, url):
-        headers = {'User-Agent': USER_AGENT}
-        if self.token:
-            headers['Authorization'] = f'Bearer {self.token}'
-        for attempt in range(6):
+        attempt = 0
+        while True:
+            headers = {'User-Agent': USER_AGENT}
+            if self.token:
+                headers['Authorization'] = f'Bearer {self.token}'
             try:
                 with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
                     return json.load(response)
             except urllib.error.HTTPError as error:
                 if error.code == 404:
                     return None
+                if error.code == 403 and self.token:
+                    # Docker Hub accepts some tokens at login, such as organization access
+                    # tokens, but refuses them here. Public tags list without one.
+                    self.token = None
+                    self.warnings.append('Docker Hub refused the access token for listing tags, '
+                                         'listing tags anonymously')
+                    continue
                 # Docker Hub answers rate-limited API calls with 429 or 403.
                 if error.code not in (403, 429) or attempt == 5:
                     raise
                 self.sleep(int(error.headers.get('Retry-After') or 0) or 15 * (attempt + 1))
-        return None
+                attempt += 1
 
     def tags(self, image, since):
         """Yield tags updated since the cutoff, newest first."""
@@ -189,16 +197,19 @@ def plan(args):
         refs = {image: ref for image, ref in refs.items() if image in wanted}
     hub = Hub(os.environ.get('DOCKERHUB_USERNAME', ''), os.environ.get('DOCKERHUB_TOKEN', ''))
     since = (datetime.now(timezone.utc) - timedelta(days=args.days)).isoformat()
-    targets, warnings = [], list(hub.warnings)
+    targets, warnings, unlisted = [], [], 0
     for image, ref in sorted(refs.items()):
         try:
             found = select_targets(image, hub.tags(image, since))
         except (OSError, ValueError) as error:
             warnings.append(f'Could not list Docker Hub tags of `{image}`: {error}')
+            unlisted += 1
             continue
         if not found:
             warnings.append(f'`{image}` has no floating tags updated in the last {args.days} days')
         targets.extend(found)
+    # Hub warnings come first; the Hub can add one while listing tags.
+    warnings = hub.warnings + warnings
     assignments = shard_targets(targets, args.shards)
     for target in targets:
         target['shards'] = {arch: assignments[(target['image'], target['digest'], arch)]
@@ -217,6 +228,10 @@ def plan(args):
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as handle:
             handle.write(f'matrix={json.dumps(matrix)}\n')
+    if refs and unlisted == len(refs):
+        # Nothing could be listed, so a report would look clean while covering nothing.
+        print('::error::Could not list the tags of any catalog image')
+        return 1
     return 0
 
 
