@@ -48,7 +48,7 @@ def resolve(repository, tag):
         stream.write(f'{repository}:{tag}\n')
     salt = open('${test_root}/salt').read().strip()
     return 'sha256:' + hashlib.sha256(f'{repository}:{tag}:{salt}'.encode()).hexdigest()
-module.BaseImages.update.__defaults__ = ('', '', resolve)
+module.BaseImages.update.__defaults__ = ('', '', resolve, lambda repository, digest: None)
 module.main()
 STUB
 echo first >"${test_root}/salt"
