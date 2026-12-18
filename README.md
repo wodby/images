@@ -111,6 +111,45 @@ Exceptions alone do not trigger an email; digests retain the existing update-eve
 and workflow/artifact-failure triggers. To generate a report locally, first install
 its dependencies with `python -m pip install -r scripts/requirements.txt`.
 
+## Vulnerability report
+
+The `Vulnerability report` workflow (`.github/workflows/vulnerabilities.yml`) scans
+the published images every day at 05:00 UTC, after the nightly updates and the image
+builds they trigger. Builds do not wait for it: a nightly rebuild is how fixes reach
+the images, so a vulnerability finding should never keep one from being published.
+
+It scans what users pull: every catalog image's floating Docker Hub tags (such as
+`latest`, `1.27` or `1.27-dev`) updated in the last 60 days, once per image digest
+and architecture. Per-architecture, build, revision (`-r12`) and exact-version tags
+and the `-macos` variants are skipped. Scans run on native amd64 and arm64 runners
+with Grype and the image repository's `.grype.yaml`, if it has one.
+
+High and critical findings with a fix are sorted into:
+
+- **Fixed packages the published image lacks**: the image's own Alpine or Debian
+  repositories offer the fixed package for that architecture, but the published
+  image does not have it. The report runs the image and asks its package manager,
+  so the answer matches what a rebuild would install.
+- **Bundled components with a fixed version**: language packages and binaries,
+  such as npm's bundled `tar` or the Go runtime in `gotpl`, listed once across all
+  images. Update the component if we ship it; otherwise add a reviewed exception to
+  the image repository's `.grype.yaml`.
+- **Waiting for distribution packages**: the fix is not in the image's repositories
+  yet, for example while Alpine's aarch64 repositories lag behind x86_64. Nothing to
+  do; the next rebuild after the fix is published picks it up.
+- **Could not check**: failed scans and package lookups.
+
+Findings without a fix are only counted. The report is uploaded as the
+`image-vulnerability-report` artifact and written to the job summary. It is emailed
+only when the first two sections contain something that was not in the previous
+day's report. Run it locally with:
+
+```shell
+python scripts/image_vulnerabilities.py plan --images wodby/go --shards 1
+python scripts/image_vulnerabilities.py scan --arch arm64 --shard 0 --output results/arm64.json
+python scripts/image_vulnerabilities.py report --results results
+```
+
 ## Auto-updated images
 
 ### Alpine-based images

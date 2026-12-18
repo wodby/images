@@ -1,0 +1,149 @@
+name: Vulnerability report
+
+# Scans the published catalog images once the nightly updates (02:00 UTC) and
+# the image builds they trigger have finished, and emails new findings that
+# need action. See scripts/image_vulnerabilities.py and the README.
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/vulnerabilities.yml
+      - scripts/image_vulnerabilities.py
+      - tests/test_image_vulnerabilities.py
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install report dependencies
+        run: python -m pip install -r scripts/requirements.txt
+      - name: List published images
+        id: plan
+        env:
+          DOCKERHUB_USERNAME: ${{ github.event_name != 'pull_request' && secrets.DOCKER_USERNAME || '' }}
+          DOCKERHUB_TOKEN: ${{ github.event_name != 'pull_request' && secrets.DOCKER_PASSWORD || '' }}
+          # Pull requests run the whole pipeline on two small images.
+          PLAN_IMAGES: ${{ github.event_name == 'pull_request' && 'wodby/go,wodby/nginx' || '' }}
+          PLAN_SHARDS: ${{ github.event_name == 'pull_request' && '1' || '8' }}
+        run: |
+          python scripts/image_vulnerabilities.py plan --readme README.md --output plan.json \
+            --shards "$PLAN_SHARDS" --images "$PLAN_IMAGES"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vulnerability-plan
+          path: plan.json
+          retention-days: 7
+
+  scan:
+    needs: plan
+    if: fromJson(needs.plan.outputs.matrix).include[0] != null
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    # Native runners, so the package manager check runs each image for its own platform.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vulnerability-plan
+      - uses: docker/login-action@v4
+        if: github.event_name != 'pull_request'
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - id: grype
+        uses: anchore/scan-action/download-grype@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with:
+          grype-version: v0.118.0
+      - name: Update the vulnerability database
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          GRYPE_DB_REQUIRE_UPDATE_CHECK: 'true'
+        run: '"$GRYPE" db update'
+      - name: Scan images
+        env:
+          GRYPE: ${{ steps.grype.outputs.cmd }}
+          ARCH: ${{ matrix.arch }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python scripts/image_vulnerabilities.py scan --plan plan.json --arch "$ARCH" \
+            --shard "$SHARD" --grype "$GRYPE" --output "vulnerabilities-$ARCH-$SHARD.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: vulnerability-results-${{ matrix.arch }}-${{ matrix.shard }}
+          path: vulnerabilities-${{ matrix.arch }}-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  report:
+    needs: [ plan, scan ]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install report dependencies
+        run: python -m pip install -r scripts/requirements.txt
+      - uses: actions/download-artifact@v8
+        with:
+          name: vulnerability-plan
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: vulnerability-results-*
+          merge-multiple: true
+          path: results
+      # New findings are those missing from the last report of a scheduled or
+      # manual run, whether or not every scan job of that run succeeded.
+      - name: Download the previous report
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow vulnerabilities.yml --limit 20 \
+              --json databaseId,event,status \
+              --jq ".[] | select(.event != \"pull_request\" and .status == \"completed\" and .databaseId != $GITHUB_RUN_ID) | .databaseId"); do
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n image-vulnerability-report -D previous; then
+              echo "Comparing with run $id"
+              break
+            fi
+          done
+      - name: Write the report
+        env:
+          SEND_EMAIL: ${{ github.event_name != 'pull_request' && '--send-email' || '' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
+          REPORT_EMAIL_FROM: ${{ secrets.REPORT_EMAIL_FROM }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_SSL: ${{ secrets.SMTP_SSL }}
+          SMTP_STARTTLS: ${{ secrets.SMTP_STARTTLS }}
+        run: |
+          mkdir -p results
+          python scripts/image_vulnerabilities.py report --results results --plan plan.json \
+            --previous previous/image-vulnerability-report.json --run-url "$RUN_URL" $SEND_EMAIL
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: image-vulnerability-report
+          path: image-vulnerability-report
+          if-no-files-found: warn
+          retention-days: 30
