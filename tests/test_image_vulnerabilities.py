@@ -113,6 +113,43 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(hub.get('https://hub.docker.com/v2/x'), {'results': []})
         self.assertEqual(urlopen.call_count, 2)
 
+    @staticmethod
+    def response(payload):
+        body = io.BytesIO(json.dumps(payload).encode())
+        body.__enter__ = lambda self=body: self
+        body.__exit__ = lambda *a: None
+        return body
+
+    def test_hub_logs_in_with_an_access_token(self):
+        with patch.object(vuln.urllib.request, 'urlopen', return_value=self.response({'access_token': 't1'})) as urlopen:
+            hub = vuln.Hub('wodby', 'dckr_oat_example')
+        self.assertEqual((hub.token, hub.warnings), ('t1', []))
+        request = urlopen.call_args.args[0]
+        self.assertTrue(request.full_url.endswith('/v2/auth/token'))
+        self.assertEqual(json.loads(request.data), {'identifier': 'wodby', 'secret': 'dckr_oat_example'})
+
+    def test_hub_falls_back_to_password_login(self):
+        rejected = urllib.error.HTTPError('u', 401, 'Unauthorized', {}, None)
+        with patch.object(vuln.urllib.request, 'urlopen', side_effect=[rejected, self.response({'token': 't2'})]) as urlopen:
+            hub = vuln.Hub('wodby', 'password')
+        self.assertEqual(hub.token, 't2')
+        self.assertTrue(urlopen.call_args.args[0].full_url.endswith('/v2/users/login'))
+
+    def test_failed_login_lists_tags_anonymously_with_a_warning(self):
+        rejected = urllib.error.HTTPError('u', 401, 'Unauthorized', {}, None)
+        with patch.object(vuln.urllib.request, 'urlopen', side_effect=[rejected, rejected]):
+            hub = vuln.Hub('wodby', 'wrong')
+        self.assertIsNone(hub.token)
+        self.assertEqual(len(hub.warnings), 1)
+        self.assertIn('listing tags anonymously', hub.warnings[0])
+        self.assertNotIn('wrong', hub.warnings[0])
+
+    def test_no_credentials_means_no_login(self):
+        with patch.object(vuln.urllib.request, 'urlopen') as urlopen:
+            hub = vuln.Hub('', '')
+        urlopen.assert_not_called()
+        self.assertEqual((hub.token, hub.warnings), (None, []))
+
     def test_hub_stops_at_tags_older_than_the_window(self):
         hub = vuln.Hub()
         pages = [{'results': [tag('latest'), tag('1.25', updated='2026-09-20T00:00:00Z'), tag('never')],

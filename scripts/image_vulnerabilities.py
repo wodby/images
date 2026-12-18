@@ -74,13 +74,32 @@ class Hub:
     """Docker Hub API client with optional login and retries on rate limits."""
 
     def __init__(self, username='', password='', sleep=time.sleep):
-        self.token, self.sleep = None, sleep
+        self.token, self.sleep, self.warnings = None, sleep, []
         if username and password:
-            body = json.dumps({'username': username, 'password': password}).encode()
-            request = urllib.request.Request(f'{HUB}/users/login', data=body, method='POST', headers={
-                'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
-            with urllib.request.urlopen(request, timeout=30) as response:
-                self.token = json.load(response)['token']
+            try:
+                self.token = self.login(username, password)
+            except (OSError, ValueError, KeyError) as error:
+                # Listing public tags works without a login, only with lower rate limits.
+                self.warnings.append(f'Docker Hub login failed, listing tags anonymously: {error}')
+
+    @staticmethod
+    def login(username, secret):
+        """Exchange a password, personal or organization access token for an API token.
+
+        /auth/token accepts personal and organization access tokens; the older
+        /users/login endpoint is kept as a fallback for account passwords.
+        """
+        attempts = (('auth/token', {'identifier': username, 'secret': secret}, 'access_token'),
+                    ('users/login', {'username': username, 'password': secret}, 'token'))
+        for number, (path, body, field) in enumerate(attempts):
+            request = urllib.request.Request(f'{HUB}/{path}', data=json.dumps(body).encode(), method='POST',
+                                             headers={'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return json.load(response)[field]
+            except urllib.error.HTTPError as error:
+                if error.code not in (400, 401, 403) or number == len(attempts) - 1:
+                    raise
 
     def get(self, url):
         headers = {'User-Agent': USER_AGENT}
@@ -170,7 +189,7 @@ def plan(args):
         refs = {image: ref for image, ref in refs.items() if image in wanted}
     hub = Hub(os.environ.get('DOCKERHUB_USERNAME', ''), os.environ.get('DOCKERHUB_TOKEN', ''))
     since = (datetime.now(timezone.utc) - timedelta(days=args.days)).isoformat()
-    targets, warnings = [], []
+    targets, warnings = [], list(hub.warnings)
     for image, ref in sorted(refs.items()):
         try:
             found = select_targets(image, hub.tags(image, since))
