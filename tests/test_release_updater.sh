@@ -199,13 +199,15 @@ assert_eq 'origin 4.82.8' "$(cat "${trace}")"
       echo 'Updated base image digest'
     fi
   }
+  # Alpine versions come from the previous and new pinned bases; the published
+  # wodby/app images are never consulted.
   _get_alpine_ver() {
-    case "${1%@*}" in
-      wodby/app:1) echo 3.22.1 ;;
-      upstream:1-alpine) echo 3.22.2 ;;
-      wodby/app:2) echo 3.23.3 ;;
-      upstream:2-alpine) echo 3.24.1 ;;
-      wodby/app:3|upstream:3-alpine) echo 3.21.4 ;;
+    case "$1" in
+      upstream:1-alpine@old1) echo 3.22.1 ;;
+      upstream:1-alpine@new) echo 3.22.2 ;;
+      upstream:2-alpine@old2) echo 3.23.3 ;;
+      upstream:2-alpine@new) echo 3.24.1 ;;
+      upstream:3-alpine@old3|upstream:3-alpine@new) echo 3.21.4 ;;
       *) fail "unexpected image: $1" ;;
     esac
   }
@@ -217,10 +219,10 @@ assert_eq 'origin 4.82.8' "$(cat "${trace}")"
   # Identical updates are described once, including exceptions for unchanged
   # Alpine versions and image lines whose pins did not change.
   _get_alpine_ver() {
-    case "${1%@*}" in
-      wodby/app:*) echo 3.24.1 ;;
-      upstream:3-alpine) echo 3.24.1 ;;
-      upstream:*-alpine) echo 3.24.2 ;;
+    case "$1" in
+      upstream:*-alpine@old*) echo 3.24.1 ;;
+      upstream:3-alpine@new) echo 3.24.1 ;;
+      upstream:*-alpine@new) echo 3.24.2 ;;
       *) fail "unexpected image: $1" ;;
     esac
   }
@@ -250,6 +252,19 @@ assert_eq 'origin 4.82.8' "$(cat "${trace}")"
   echo '3#old' > pins
   _update_digests 3 upstream:alpine wodby/app
   [[ ! -e release-notes ]] || fail 'digest-only rebuild created a release'
+
+  # A published image still on the older Alpine, because the release that moved
+  # the pin is building or failed, does not announce that Alpine update again.
+  _get_alpine_ver() {
+    case "$1" in
+      upstream:1-alpine@old1|upstream:1-alpine@new) echo 3.25.1 ;;
+      wodby/app:1) fail 'compared with the published image' ;;
+      *) fail "unexpected image: $1" ;;
+    esac
+  }
+  echo '1#old1' > pins
+  _update_digests 1 upstream:alpine wodby/app
+  [[ ! -e release-notes ]] || fail 'repeated an Alpine update from the previous base'
 )
 
 # Exact build variants determine version discovery.

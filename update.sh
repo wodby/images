@@ -1256,7 +1256,10 @@ _update_digests() {
       previous="${previous_refs[$i]}"
       current=$(_base_image_ref_for_line "${version}") || return 1
       if [[ "${previous}" != "${current}" ]]; then
-        cur_alpine_ver=$(_get_alpine_ver "${image}:${version}") || return 1
+        # Compare the bases themselves. The published image can lag behind its
+        # pinned base while a release is still building or after one failed,
+        # and comparing with it would announce that release's Alpine update again.
+        cur_alpine_ver=$(_get_alpine_ver "${previous}") || return 1
         latest_alpine_ver=$(_get_alpine_ver "${current}") || return 1
         if _version_is_newer "${latest_alpine_ver}" "${cur_alpine_ver}"; then
           if [[ "$(_get_minor_series "${latest_alpine_ver}")" != "$(_get_minor_series "${cur_alpine_ver}")" ]]; then

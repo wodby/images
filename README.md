@@ -578,7 +578,12 @@ timestamps. It resolves the actual build tag, including variants such as
 
 Version and image-revision updates resolve all affected references before changing
 the pins. A missing tag, invalid response, or failed lookup leaves the pin file
-unchanged. Digest-only changes trigger rebuilds. Backup creates a semantic patch
+unchanged. Digest-only changes trigger rebuilds, but only when the amd64 or arm64
+image changed: an index whose digest moved because another platform or an
+attestation was replaced keeps its pin, so the image is neither rebuilt nor
+released. An Alpine version change is detected by comparing the previous and new
+pinned bases, so a release that is still building or failed is not announced
+again by the next refresh. Backup creates a semantic patch
 release only for a newer published Alpine image revision; other images retain
 their version and Alpine release rules. A committed pin is a build input, not proof of a successful build; failed image builds can be
 retried using the same commit and digest.
